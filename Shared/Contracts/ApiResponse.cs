@@ -12,7 +12,7 @@ namespace Shared.Contracts
         public bool Success { get; set; }
         public int Status { get; set; }
         public string Message { get; set; } = string.Empty;
-        public string ResponseCode { get; set; }
+        public string ResponseCode { get; set; } = string.Empty;
         public List<string> Errors { get; set; } = new List<string>();
     }
 

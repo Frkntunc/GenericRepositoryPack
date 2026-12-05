@@ -1,4 +1,5 @@
 ﻿using ApplicationService.Services.Common;
+using ApplicationService.Features.Common;
 using Domain.Events;
 using MediatR;
 using Microsoft.Extensions.Logging;
@@ -27,12 +28,13 @@ namespace ApplicationService.Services
                 .Handle<Exception>(ex => ex is not OperationCanceledException and not TaskCanceledException)
                 .WaitAndRetryAsync(
                     retryCount: 3,
-                    sleepDurationProvider: attempt => TimeSpan.FromSeconds(Math.Pow(2, attempt)),
+                    // Olaylar commit sonrası HTTP isteği içinde yayınlanır; isteği uzun süre bekletmemek için kısa backoff.
+                    sleepDurationProvider: attempt => TimeSpan.FromMilliseconds(200 * Math.Pow(2, attempt - 1)),
                     onRetry: (exception, timespan, attempt, context) =>
                     {
                         _logger.LogWarning(exception,
-                            "Retry attempt {Attempt} for domain event {EventType} after {Delay}s",
-                            attempt, context["EventType"], timespan.TotalSeconds);
+                            "Retry attempt {Attempt} for domain event {EventType} after {DelayMs}ms",
+                            attempt, context["EventType"], timespan.TotalMilliseconds);
                     });
         }
 
@@ -41,11 +43,12 @@ namespace ApplicationService.Services
             foreach (var domainEvent in events)
             {
                 var eventType = domainEvent.GetType().Name;
+                var notification = DomainEventNotification.Create(domainEvent);
 
                 try
                 {
                     await _retryPolicy.ExecuteAsync(
-                        async (ctx, ct) => await _mediator.Publish(domainEvent, ct),
+                        async (ctx, ct) => await _mediator.Publish(notification, ct),
                         new Context { { "EventType", eventType } },
                         cancellationToken);
                 }

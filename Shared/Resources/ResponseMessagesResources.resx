@@ -135,4 +135,85 @@
   <data name="1002" xml:space="preserve">
     <value>Validation error.</value>
   </data>
+  <data name="3011" xml:space="preserve">
+    <value>Please enter a valid email address.</value>
+  </data>
+  <data name="3012" xml:space="preserve">
+    <value>Email cannot be empty.</value>
+  </data>
+  <data name="3013" xml:space="preserve">
+    <value>Password is required.</value>
+  </data>
+  <data name="3014" xml:space="preserve">
+    <value>IP address is required.</value>
+  </data>
+  <data name="1005" xml:space="preserve">
+    <value>Page number must be 1 or greater.</value>
+  </data>
+  <data name="1006" xml:space="preserve">
+    <value>Page size must be between 1 and 100.</value>
+  </data>
+  <data name="3015" xml:space="preserve">
+    <value>First name is required.</value>
+  </data>
+  <data name="3016" xml:space="preserve">
+    <value>Last name is required.</value>
+  </data>
+  <data name="3017" xml:space="preserve">
+    <value>Password must be at least 8 characters long.</value>
+  </data>
+  <data name="3020" xml:space="preserve">
+    <value>Email or password is incorrect.</value>
+  </data>
+  <data name="3021" xml:space="preserve">
+    <value>A user with this email address already exists.</value>
+  </data>
+  <data name="4001" xml:space="preserve">
+    <value>The token is invalid or expired.</value>
+  </data>
+  <data name="4002" xml:space="preserve">
+    <value>Authentication token is missing.</value>
+  </data>
+  <data name="4003" xml:space="preserve">
+    <value>CSRF cookie is missing.</value>
+  </data>
+  <data name="4004" xml:space="preserve">
+    <value>CSRF header is missing.</value>
+  </data>
+  <data name="4005" xml:space="preserve">
+    <value>CSRF validation failed.</value>
+  </data>
+  <data name="4006" xml:space="preserve">
+    <value>CSRF token signature is invalid.</value>
+  </data>
+  <data name="4007" xml:space="preserve">
+    <value>A valid Idempotency-Key header (max 200 characters) is required.</value>
+  </data>
+  <data name="4008" xml:space="preserve">
+    <value>A request with the same idempotency key is already being processed.</value>
+  </data>
+  <data name="4009" xml:space="preserve">
+    <value>Potentially dangerous content was detected in the request body.</value>
+  </data>
+  <data name="4010" xml:space="preserve">
+    <value>Potentially dangerous content was detected in the query string.</value>
+  </data>
+  <data name="4011" xml:space="preserve">
+    <value>Request body is too large.</value>
+  </data>
+  <data name="4012" xml:space="preserve">
+    <value>Request body is not valid JSON.</value>
+  </data>
+  <data name="4013" xml:space="preserve">
+    <value>This idempotency key was already used with a different request.</value>
+  </data>
+  <data name="1004" xml:space="preserve">
+    <value>You do not have permission to perform this action.</value>
+  </data>
+  <data name="3022" xml:space="preserve">
+    <value>The account is temporarily locked due to too many failed login attempts. Please try again later.</value>
+  </data>
+  <data name="3023" xml:space="preserve">
+    <value>The account is not active.</value>
+  </data>
 </root>

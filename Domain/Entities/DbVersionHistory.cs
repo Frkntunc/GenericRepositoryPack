@@ -23,7 +23,7 @@ namespace Domain.Entities
 
         public int Id { get; private set; }
         public string MigrationName { get; private set; } = null!;
-        public DateTime AppliedOn { get; private set; } = DateTime.Now;
+        public DateTime AppliedOn { get; private set; } = DateTime.UtcNow;
         public string AppliedBy { get; private set; } = "System";
         public string AppVersion { get; private set; } = null!;
         public string MachineName { get; private set; } = null!;

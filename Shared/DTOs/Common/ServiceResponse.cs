@@ -10,11 +10,11 @@ namespace Shared.DTOs.Common
         }
 
         public bool IsSuccess { get; set; }
-        public string ResponseCode { get; set; }
-        public string Message { get; set; }
+        public string ResponseCode { get; set; } = string.Empty;
+        public string? Message { get; set; }
         public List<string> Errors { get; set; }
 
-        public static ServiceResponse Success(string code, string message = null)
+        public static ServiceResponse Success(string code, string? message = null)
         {
             return new ServiceResponse
             {
@@ -24,7 +24,7 @@ namespace Shared.DTOs.Common
             };
         }
 
-        public static ServiceResponse Fail(string code, string message = null, List<string> errors = null)
+        public static ServiceResponse Fail(string code, string? message = null, List<string>? errors = null)
         {
             return new ServiceResponse
             {
@@ -40,7 +40,7 @@ namespace Shared.DTOs.Common
     {
         public T? Data { get; set; }
 
-        public static ServiceResponse<T> Success(T data, string code, string message = null)
+        public static ServiceResponse<T> Success(T data, string code, string? message = null)
         {
             return new ServiceResponse<T>
             {
@@ -51,7 +51,7 @@ namespace Shared.DTOs.Common
             };
         }
 
-        public static new ServiceResponse<T> Fail(string code, string message = null, List<string> errors = null)
+        public static new ServiceResponse<T> Fail(string code, string? message = null, List<string>? errors = null)
         {
             return new ServiceResponse<T>
             {

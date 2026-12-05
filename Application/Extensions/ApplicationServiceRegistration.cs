@@ -32,9 +32,12 @@ namespace ApplicationService.Extensions
                 options.InstanceName = configuration["Cache:RedisInstanceName"];
             });
 
+            // MediatR behavior'ları kayıt sırasına göre dıştan içe çalışır:
+            // Validation -> Caching -> Retry/DLQ -> Handler
+            // Geçersiz istek cache'e ve retry'a hiç ulaşmaz; retry sadece handler'ı sarar.
+            services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
             services.AddTransient(typeof(IPipelineBehavior<,>), typeof(CachingBehavior<,>));
             services.AddTransient(typeof(IPipelineBehavior<,>), typeof(RetryAndDeadLetterBehavior<,>));
-            services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
 
             return services;
         }

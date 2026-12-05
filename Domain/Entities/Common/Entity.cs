@@ -10,6 +10,6 @@ namespace Domain.Entities.Common
     public abstract class Entity<TEntity, TId> : EntityBase
     {
         [Key]
-        public TId Id { get; set; }
+        public TId Id { get; set; } = default!;
     }
 }

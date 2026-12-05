@@ -1,45 +1,75 @@
-﻿using ApplicationService.Features.Queries.QueryRequests.User;
+using ApplicationService.Features.Queries.QueryRequests.User;
 using ApplicationService.Repositories;
-using Domain.Entities;
+using ApplicationService.Services.Common;
 using MediatR;
 using Shared.Constants;
 using Shared.DTOs.Common;
 using Shared.DTOs.User;
-using Shared.Exceptions;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using Shared.Static;
 
 namespace ApplicationService.Features.Queries.QueryHandlers.User
 {
-    public class GetAllUsersQueryHandler : IRequestHandler<GetAllUsersQuery, ServiceResponse<List<UserDto>>>
+    public class GetAllUsersQueryHandler : IRequestHandler<GetAllUsersQuery, ServiceResponse<PagedResult<UserDto>>>
     {
-        private readonly IUserRepository userRepository;
+        private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(30);
 
-        public GetAllUsersQueryHandler(IUserRepository userRepository)
+        private readonly IUserRepository _userRepository;
+        private readonly ICacheService _cache;
+
+        public GetAllUsersQueryHandler(IUserRepository userRepository, ICacheService cache)
         {
-            this.userRepository = userRepository;
+            _userRepository = userRepository;
+            _cache = cache;
         }
 
-        public async Task<ServiceResponse<List<UserDto>>> Handle(GetAllUsersQuery request, CancellationToken cancellationToken)
+        public async Task<ServiceResponse<PagedResult<UserDto>>> Handle(GetAllUsersQuery request, CancellationToken cancellationToken)
         {
-            var users = await userRepository.GetAllAsync();
+            var cacheKey = await GetPageCacheKeyAsync(request, cancellationToken);
 
-            var userList = new List<UserDto>();
-
-            foreach (var item in users)
+            var cached = await _cache.GetAsync<PagedResult<UserDto>>(cacheKey, cancellationToken);
+            if (cached != null)
             {
-                userList.Add(new UserDto
-                {
-                    Id = item.Id,
-                    Email = item.Email,
-                    Name = item.FirstName + " " + item.LastName
-                });
+                return ServiceResponse<PagedResult<UserDto>>.Success(cached, ResponseCodes.Success);
             }
 
-            return ServiceResponse<List<UserDto>>.Success(userList, ResponseCodes.Success);
+            var (users, totalCount) = await _userRepository.GetPagedAsync(request.Page, request.PageSize, cancellationToken);
+
+            var result = new PagedResult<UserDto>
+            {
+                Items = users.Select(u => new UserDto
+                {
+                    Id = u.Id,
+                    Email = u.Email,
+                    Name = u.FirstName + " " + u.LastName
+                }).ToList(),
+                Page = request.Page,
+                PageSize = request.PageSize,
+                TotalCount = totalCount
+            };
+
+            await _cache.SetAsync(cacheKey, result, CacheDuration, cancellationToken: cancellationToken);
+
+            return ServiceResponse<PagedResult<UserDto>>.Success(result, ResponseCodes.Success);
+        }
+
+        /// <summary>
+        /// Sayfa cache'leri bir "nesil" anahtarına bağlıdır: <see cref="CacheKeys.GetAllUsers"/> altında tutulan değer
+        /// silindiğinde (CacheInvalidatedEvent) yeni nesil oluşur ve eski sayfalar artık okunmaz, TTL ile düşer.
+        /// IDistributedCache prefix ile silmeyi desteklemediği için tüm sayfaları tek mesajla geçersiz kılmanın yolu budur.
+        /// </summary>
+        public static string PageCacheKey(string generation, int page, int pageSize)
+            => $"{CacheKeys.GetAllUsers}:{generation}:p{page}:s{pageSize}";
+
+        private async Task<string> GetPageCacheKeyAsync(GetAllUsersQuery request, CancellationToken cancellationToken)
+        {
+            var generation = await _cache.GetAsync<string>(CacheKeys.GetAllUsers, cancellationToken);
+            if (string.IsNullOrEmpty(generation))
+            {
+                generation = Guid.NewGuid().ToString("N");
+                await _cache.SetAsync(CacheKeys.GetAllUsers, generation, CacheDuration, cancellationToken: cancellationToken);
+            }
+
+            return PageCacheKey(generation, request.Page, request.PageSize);
         }
     }
 }

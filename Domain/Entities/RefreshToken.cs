@@ -4,23 +4,27 @@ namespace Domain.Entities
 {
     public class RefreshToken : Entity<RefreshToken, Guid>
     {
-        private RefreshToken(string userId)
+        private RefreshToken(string userId, string tokenHash, DateTime expiryDate)
         {
-            Token = Guid.NewGuid().ToString("N");
+            TokenHash = tokenHash;
             UserId = userId;
-            ExpiryDate = DateTime.UtcNow.AddDays(7);
+            ExpiryDate = expiryDate;
             IsRevoked = false;
         }
 
-        public string Token { get; private set; } = null!;
+        /// <summary>
+        /// Token'ın SHA-256 hash'i (hex). Ham token veritabanında saklanmaz; sadece istemciye verilir.
+        /// </summary>
+        [SensitiveData]
+        public string TokenHash { get; private set; } = null!;
         public string UserId { get; private set; } = null!;
         public DateTime ExpiryDate { get; private set; }
         public bool IsRevoked { get; private set; } = false;
         public bool IsExpired => DateTime.UtcNow >= ExpiryDate;
 
-        public static RefreshToken Create(string userId)
+        public static RefreshToken Create(string userId, string tokenHash, DateTime expiryDate)
         {
-            return new RefreshToken(userId);
+            return new RefreshToken(userId, tokenHash, expiryDate);
         }
 
         public void ChangeRevokeStatus(bool status)

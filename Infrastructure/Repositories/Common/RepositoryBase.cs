@@ -36,12 +36,12 @@ namespace Infrastructure.Repositories.Common
             return await _dbContext.Set<T>().AsNoTracking().ToListAsync(cancellationToken);
         }
 
-        public async Task<T> GetAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)
+        public async Task<T?> GetAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)
         {
             return await _dbContext.Set<T>().SingleOrDefaultAsync(predicate, cancellationToken);
         }
 
-        public async Task<T> GetByIdAsync(long id, CancellationToken cancellationToken = default)
+        public async Task<T?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
         {
             var keyProperty = _dbContext.Model.FindEntityType(typeof(T))!.FindPrimaryKey()!.Properties[0];
             var convertedId = Convert.ChangeType(id, keyProperty.ClrType);
@@ -58,15 +58,24 @@ namespace Infrastructure.Repositories.Common
             _dbContext.Set<T>().RemoveRange(entities);
         }
 
+        /// <summary>
+        /// Takip edilen entity'lerde değişiklikler EF tarafından zaten algılanır; sadece değişen kolonlar güncellenir.
+        /// Takip edilmeyen (detached) entity'ler attach edilip tüm kolonları güncellenecek şekilde işaretlenir.
+        /// </summary>
         public void Update(T entity)
         {
-            _dbContext.Entry(entity).State = EntityState.Modified;
+            var entry = _dbContext.Entry(entity);
+
+            if (entry.State == EntityState.Detached)
+            {
+                _dbContext.Set<T>().Update(entity);
+            }
         }
 
         public void UpdateRange(IEnumerable<T> entities)
         {
             foreach (var entity in entities)
-                _dbContext.Entry(entity).State = EntityState.Modified;
+                Update(entity);
         }
     }
 }

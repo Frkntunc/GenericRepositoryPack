@@ -30,7 +30,7 @@ namespace WebAPI.Middleware
             if (!isCookieAuth ||
                 !_options.MethodsToCheck.Contains(context.Request.Method.ToUpperInvariant()) ||
                 _options.ExemptPaths.Any(p => path != null && path.StartsWith(p.ToLowerInvariant())) ||
-                !context.User.Identity.IsAuthenticated)
+                context.User.Identity?.IsAuthenticated != true)
             {
                 await _next(context);
                 return;

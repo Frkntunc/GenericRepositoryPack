@@ -27,7 +27,7 @@ namespace Infrastructure.Repositories.Common
         {
             ApplyAuditing();
 
-            return await _dbContext.SaveChangesAsync();
+            return await _dbContext.SaveChangesAsync(cancellationToken);
         }
 
         private void ApplyAuditing()
@@ -36,7 +36,8 @@ namespace Infrastructure.Repositories.Common
                 .Where(e => e.Entity is EntityBase &&
                        (e.State == EntityState.Added || e.State == EntityState.Modified));
 
-            var userId = string.IsNullOrEmpty(_currentUserService.UserId) ? 0L : Convert.ToInt64(_currentUserService.UserId);
+            var userId = long.TryParse(_currentUserService.UserId, out var parsedUserId) ? parsedUserId : 0L;
+            var now = DateTime.UtcNow; // Tüm zaman damgaları UTC tutulur (çoklu bölge / instance tutarlılığı).
 
             foreach (var entry in entries)
             {
@@ -44,12 +45,12 @@ namespace Infrastructure.Repositories.Common
 
                 if (entry.State == EntityState.Added)
                 {
-                    entity.CreatedOn = DateTime.Now;
+                    entity.CreatedOn = now;
                     entity.CreatedBy = userId;
                 }
                 else if (entry.State == EntityState.Modified)
                 {
-                    entity.ModifiedOn = DateTime.Now;
+                    entity.ModifiedOn = now;
                     entity.ModifiedBy = userId;
                 }
             }

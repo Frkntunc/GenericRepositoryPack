@@ -26,7 +26,10 @@ namespace WebAPI.Filters
 
             if (resultContext.Exception == null || resultContext.ExceptionHandled)
             {
-                await _unitOfWork.SaveChangesAsync(context.HttpContext.RequestAborted);
+                // Handler çalıştıktan sonra commit, istemci bağlantıyı kopardı diye yarıda kesilmez; aksi halde
+                // atomik olarak yapılmış yan etkiler (ör. refresh token rotate) ile kaydedilmeyen değişiklikler arasında
+                // tutarsızlık oluşur.
+                await _unitOfWork.SaveChangesAsync(CancellationToken.None);
 
                 var events = _eventCollector.GetEvents();
 

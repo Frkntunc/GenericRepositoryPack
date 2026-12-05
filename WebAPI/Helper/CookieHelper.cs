@@ -12,6 +12,8 @@ namespace WebAPI.Helper
                 HttpOnly = true,
                 Secure = true,
                 SameSite = SameSiteMode.Strict,
+                // Path verilmezse tarayıcı cookie'yi sadece isteğin yapıldığı /api/auth altına gönderir.
+                Path = "/",
                 Expires = DateTime.UtcNow.AddMinutes(cookieTokenOptions.AccessTokenExpirationMinutes)
             };
 
@@ -20,6 +22,7 @@ namespace WebAPI.Helper
                 HttpOnly = true,
                 Secure = true,
                 SameSite = SameSiteMode.Strict,
+                Path = "/",
                 Expires = DateTime.UtcNow.AddDays(cookieTokenOptions.RefreshTokenExpirationDays)
             };
 

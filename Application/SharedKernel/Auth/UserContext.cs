@@ -26,7 +26,8 @@ namespace ApplicationService.SharedKernel
 
         public string Role =>
             _overrideRole
-            ?? _httpContextAccessor.HttpContext?.User.FindFirstValue(ClaimTypes.Role);
+            ?? _httpContextAccessor.HttpContext?.User.FindFirstValue(ClaimTypes.Role)
+            ?? string.Empty;
 
         public string? IpAddress =>
             _overrideIpAddress

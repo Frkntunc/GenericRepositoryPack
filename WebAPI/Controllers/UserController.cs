@@ -2,10 +2,9 @@ using ApplicationService.Features.Commands.CommandRequests.Users;
 using ApplicationService.Features.Queries.QueryRequests.User;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
-using Serilog;
+using Shared.Static;
 using WebAPI.CustomAttribute;
 using WebAPI.Middleware;
-using static MassTransit.ValidationResultExtensions;
 
 namespace WebAPI.Controllers;
 
@@ -14,40 +13,40 @@ namespace WebAPI.Controllers;
 public class UserController : BaseController
 {
     private readonly IMediator _mediator;
-    private readonly ILogger<UserController> _logger;
 
-    public UserController(IMediator mediator, ILogger<UserController> logger)
+    public UserController(IMediator mediator)
     {
         _mediator = mediator;
-        _logger = logger;
     }
 
     [HttpGet]
-    //[HasPermission("getusers")]
-    public async Task<IActionResult> Get()
+    [HasPermission(Permissions.GetUsers)]
+    public async Task<IActionResult> Get(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = GetAllUsersQuery.DefaultPageSize,
+        CancellationToken cancellationToken = default)
     {
-        var users = await _mediator.Send(new GetAllUsersQuery());
+        var users = await _mediator.Send(new GetAllUsersQuery(page, pageSize), cancellationToken);
 
         return CheckResponse(users);
     }
 
-    //[HasPermission("getuser")]
-    [HttpGet("{id}")]
-    public async Task<IActionResult> GetUser([FromBody] GetUserByIdQuery getUserByIdQuery)
+    [HasPermission(Permissions.GetUser)]
+    [HttpGet("{id:long}")]
+    public async Task<IActionResult> GetUser([FromRoute] long id, CancellationToken cancellationToken)
     {
-        var user = await _mediator.Send(getUserByIdQuery);
+        var user = await _mediator.Send(new GetUserByIdQuery(id), cancellationToken);
+
         return CheckResponse(user);
     }
 
-    //[HasPermission("createuser")]
+    [HasPermission(Permissions.CreateUser)]
     [HttpPost]
-    //[Idempotent(60)] // Create butonuna birkaç kez üst üste basýldýðýnda hepsi için yeni user oluþturmasýn tek bir user oluþtursun (Idempotency-Key) / 1dk cache 
-    public async Task<IActionResult> Create([FromBody] CreateUserCommand command)
+    //[Idempotent(60)] // Create butonuna art arda basÄ±ldÄ±ÄŸÄ±nda tek bir kullanÄ±cÄ± oluÅŸturulsun (Idempotency-Key) / 1 dk cache
+    public async Task<IActionResult> Create([FromBody] CreateUserCommand command, CancellationToken cancellationToken)
     {
-        await _mediator.Send(command);
-        return Ok("User created");
+        var result = await _mediator.Send(command, cancellationToken);
+
+        return CheckResponse(result);
     }
 }
-
-
-

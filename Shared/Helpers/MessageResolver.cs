@@ -1,10 +1,5 @@
 ﻿using Shared.Resources;
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Resources;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Shared.Helpers
 {
@@ -12,10 +7,30 @@ namespace Shared.Helpers
     {
         private static readonly ResourceManager ResponseManager = ResponseMessagesResources.ResourceManager;
 
+        /// <summary>
+        /// Kodun o anki UI kültürüne göre yerelleştirilmiş mesajını döner; kaynak yoksa kodun kendisini döner.
+        /// </summary>
         public static string GetResponseMessage(string code)
         {
-            var msg = ResponseManager.GetString(code.ToString());
-            return string.IsNullOrWhiteSpace(msg) ? code.ToString() : msg;
+            return TryGetResponseMessage(code, out var message) ? message : code;
+        }
+
+        /// <summary>
+        /// Kod için kaynak dosyasında bir mesaj varsa true döner.
+        /// </summary>
+        public static bool TryGetResponseMessage(string? code, out string message)
+        {
+            message = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(code))
+                return false;
+
+            var msg = ResponseManager.GetString(code);
+            if (string.IsNullOrWhiteSpace(msg))
+                return false;
+
+            message = msg;
+            return true;
         }
     }
 }

@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using WebAPI.Extensions;
 using Shared.Contracts;
 using Shared.DTOs.Common;
 using Shared.Helpers;
@@ -7,6 +9,7 @@ namespace WebAPI.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[EnableRateLimiting(RateLimitingExtensions.UserPolicy)]
 public abstract class BaseController : ControllerBase
 {
     protected IActionResult CheckResponse(ServiceResponse response)

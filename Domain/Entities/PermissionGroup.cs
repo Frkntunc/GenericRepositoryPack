@@ -9,8 +9,12 @@ namespace Domain.Entities
 {
     public class PermissionGroup : Entity<PermissionGroup, int>, IAuditableEntity
     {
-        public string Name { get; private set; }
+        public string Name { get; private set; } = null!;
 
         public ICollection<Permission> Permissions { get; private set; } = new List<Permission>();
+
+        private PermissionGroup() { }
+
+        public static PermissionGroup Create(string name) => new() { Name = name };
     }
 }

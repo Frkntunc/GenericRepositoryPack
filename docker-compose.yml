@@ -1,85 +1,122 @@
-services:
-  # --- ORTAK ALTYAPI (INFRASTRUCTURE) ---
-  db:
-    image: postgis/postgis:15-3.3
-    container_name: generic_repository_db
-    restart: always
-    environment:
-      POSTGRES_USER: admin
-      POSTGRES_PASSWORD: GucluBirSifre123!
-      POSTGRES_DB: generic_repository
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    networks:
-      - generic_repository-network
+# Yerel geliştirme / demo ortamı.
+#   docker compose up -d --build                         -> API + SQL Server + Redis + RabbitMQ
+#   docker compose --profile observability up -d --build -> + OTel Collector, Elasticsearch, Kibana, Prometheus, Grafana
+# Şifreler ve secret'lar .env dosyasından okunur (bkz. .env.example); verilmezse aşağıdaki YEREL varsayılanlar kullanılır.
+# Bu varsayılanlar yalnızca yerel kullanım içindir; hiçbir paylaşılan ortamda kullanılmamalıdır.
 
-  pgadmin:
-    image: dpage/pgadmin4
-    container_name: pgadmin4
+services:
+  # --- ALTYAPI ---
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@admin.com
-      PGADMIN_DEFAULT_PASSWORD: admin
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Local_Dev_Passw0rd!}
     ports:
-      - "5050:80"
-    depends_on:
-      - db
+      - "1433:1433"
+    volumes:
+      - mssql_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q \"SELECT 1\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
     networks:
       - generic_repository-network
 
   redis:
-    image: redis:alpine
-    container_name: redis
-    restart: always
+    image: redis:7-alpine
+    restart: unless-stopped
     command: redis-server --appendonly yes
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     networks:
       - generic_repository-network
 
   rabbitmq:
     image: rabbitmq:3-management
-    container_name: rabbitmq
-    restart: always
+    restart: unless-stopped
     environment:
-      RABBITMQ_DEFAULT_USER: generic_repository_user
-      RABBITMQ_DEFAULT_PASS: generic_repository_Pass_123!
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-generic_repository_user}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-Local_Dev_Rabbit_Pass!}
     ports:
       - "5672:5672"
       - "15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     networks:
       - generic_repository-network
 
-  # --- OBSERVABILITY STACK ---
+  # --- SERVİS ---
+  api:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: WebAPI/Dockerfile
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      # Development: Swagger açık (http://localhost:8080/swagger). Paylaşılan ortamlarda Production kullanın.
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ConnectionStrings__SqlServerConnectionString: "Server=db,1433;Database=GenericRepositoryDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Local_Dev_Passw0rd!};TrustServerCertificate=True"
+      Cache__RedisConfiguration: redis:6379
+      Cache__RedisInstanceName: generic_repository_
+      Queue__RabbitMqHost: rabbitmq
+      Queue__RabbitMqUsername: ${RABBITMQ_USER:-generic_repository_user}
+      Queue__RabbitMqPassword: ${RABBITMQ_PASSWORD:-Local_Dev_Rabbit_Pass!}
+      Jwt__SecretKey: ${JWT_SECRET_KEY:-local-docker-only-jwt-key-0123456789abcdef}
+      Csrf__SecretKey: ${CSRF_SECRET_KEY:-local-docker-only-csrf-key-0123456789abcdef}
+      WebClient__TrustedOrigins__0: ${WEB_CLIENT_ORIGIN:-http://localhost:3000}
+      Seed__AdminEmail: ${SEED_ADMIN_EMAIL:-admin@local.test}
+      Seed__AdminPassword: ${SEED_ADMIN_PASSWORD:-Local_Admin_Passw0rd!}
+      # OpenTelemetry (collector çalışmıyorsa exporter veriyi düşürür; uygulama etkilenmez)
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: generic-repository-api
+    networks:
+      - generic_repository-network
 
-  # 1. OpenTelemetry Collector
+  # --- OBSERVABILITY (opsiyonel: --profile observability) ---
   otel-collector:
+    profiles: ["observability"]
     image: otel/opentelemetry-collector-contrib:latest
-    container_name: otel-collector
     command: ["--config=/etc/otel-collector-config.yaml"]
     volumes:
       - ./observability/otel-collector-config.yaml:/etc/otel-collector-config.yaml
     ports:
       - "4317:4317" # OTLP gRPC receiver
       - "4318:4318" # OTLP HTTP receiver
-      - "8888:8888" # Metrics endpoint
+      - "8888:8888" # Collector metrics
     depends_on:
       - elasticsearch
     networks:
       - generic_repository-network
 
-  # 2. Elasticsearch
   elasticsearch:
+    profiles: ["observability"]
     image: docker.elastic.co/elasticsearch/elasticsearch:7.17.10
-    container_name: elasticsearch
     environment:
       - discovery.type=single-node
-      - "ES_JAVA_OPTS=-Xms512m -Xmx512m" # RAM kullanımını sınırladık, yoksa PC çöker.
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
     ports:
       - "9200:9200"
     volumes:
@@ -87,10 +124,9 @@ services:
     networks:
       - generic_repository-network
 
-  # 3. Kibana (Log Görselleştirme)
   kibana:
+    profiles: ["observability"]
     image: docker.elastic.co/kibana/kibana:7.17.10
-    container_name: kibana
     ports:
       - "5601:5601"
     environment:
@@ -100,10 +136,9 @@ services:
     networks:
       - generic_repository-network
 
-  # 4. Prometheus (Metrik Toplayıcı)
   prometheus:
+    profiles: ["observability"]
     image: prom/prometheus:latest
-    container_name: prometheus
     volumes:
       - ./observability/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
     ports:
@@ -113,51 +148,20 @@ services:
     networks:
       - generic_repository-network
 
-  # 5. Grafana (Metrik Dashboard)
   grafana:
+    profiles: ["observability"]
     image: grafana/grafana:latest
-    container_name: grafana
     ports:
       - "3000:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
     depends_on:
       - prometheus
     networks:
       - generic_repository-network
 
-  # --- SERVICES ---
-
-  my_api:
-    container_name: generic_repository_app
-    restart: always
-    build:
-      context: ./generic_repository 
-      dockerfile: Src/WebAPI/Dockerfile
-    ports:
-      - "8080:8080"
-    depends_on:
-      - db
-      - redis
-      - rabbitmq
-      - otel-collector
-    environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__PostgreConnectionString=Host=db;Database=generic_repository;Username=admin;Password=GucluBirSifre123!
-      - Queue__RabbitMqHost=rabbitmq
-      - Queue__RabbitMqUsername=generic_repository_user 
-      - Queue__RabbitMqPassword=generic_repository_Pass_123!
-      - Cache__RedisConfiguration=redis:6379
-      - Cache__RedisInstanceName=generic_repository_
-      # OTel Config
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
-      - OTEL_SERVICE_NAME=generic_repository-main-api
-      - OTEL_RESOURCE_ATTRIBUTES=service.name=generic_repository-Main-API
-    networks:
-      - generic_repository-network
-
 volumes:
-  postgres_data:
+  mssql_data:
   redis_data:
   rabbitmq_data:
   elastic_data:

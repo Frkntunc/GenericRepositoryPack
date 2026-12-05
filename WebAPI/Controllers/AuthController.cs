@@ -3,12 +3,14 @@ using ApplicationService.SharedKernel.Auth.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Shared.Constants;
 using Shared.DTOs.Auth;
 using Shared.DTOs.Common;
 using Shared.Options;
 using WebAPI.Controllers;
+using WebAPI.Extensions;
 using WebAPI.Model.Auth;
 
 namespace Workify.WebAPI.Controllers;
@@ -29,6 +31,7 @@ public class AuthController : BaseController
     }
 
     [HttpPost("login")]
+    [EnableRateLimiting(RateLimitingExtensions.StrictLoginPolicy)]
     public async Task<IActionResult> Login([FromBody] LoginRequest request, CancellationToken cancellationToken)
     {
         var command = new LoginCommand(
@@ -38,15 +41,23 @@ public class AuthController : BaseController
         );
         var result = await _mediator.Send(command, cancellationToken);
 
+        // Web istemcisi ise token'lar HttpOnly cookie'ye yazılır ve body'den temizlenir;
+        // diğer istemciler (mobil vb.) token'ları body'de alır.
+        result = this.ReturnClientAwareAuthResult(result);
+
         return CheckResponse(result);
     }
 
     [HttpPost("refresh-token")]
     public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenRequest? request, CancellationToken cancellationToken)
     {
-        string? refreshToken;
+        // Web istemcileri refresh token'ı cookie ile, diğer istemciler body ile gönderir.
+        var refreshToken = Request.Cookies[_cookieTokenOptions.RefreshTokenCookieName];
 
-        refreshToken = Request.Cookies[_cookieTokenOptions.RefreshTokenCookieName];
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            refreshToken = request?.RefreshToken;
+        }
 
         if (string.IsNullOrWhiteSpace(refreshToken))
         {
@@ -55,6 +66,8 @@ public class AuthController : BaseController
 
         var command = new RefreshTokenCommand(refreshToken);
         var result = await _mediator.Send(command, cancellationToken);
+
+        result = this.ReturnClientAwareAuthResult(result);
 
         return CheckResponse(result);
     }

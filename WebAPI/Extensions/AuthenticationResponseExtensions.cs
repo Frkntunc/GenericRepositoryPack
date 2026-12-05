@@ -12,9 +12,18 @@ namespace WebAPI.Extensions
         private const string ClientTypeHeader = "X-Client-Type";
         private const string WebClient = "Web";
 
+        public static bool IsTrustedOrigin(string? origin, IEnumerable<string> trustedOrigins)
+        {
+            if (string.IsNullOrWhiteSpace(origin))
+                return false;
+
+            var normalized = origin.Trim().TrimEnd('/');
+            return trustedOrigins.Any(o => string.Equals(o.Trim().TrimEnd('/'), normalized, StringComparison.OrdinalIgnoreCase));
+        }
+
         public static ServiceResponse<T> ReturnClientAwareAuthResult<T>(this ControllerBase controller, ServiceResponse<T> response)
         {
-            if (response is null || response.Data is null)
+            if (response.Data is null)
             {
                 return response;
             }
@@ -29,8 +38,8 @@ namespace WebAPI.Extensions
                 var origin = request?.Headers["Origin"].FirstOrDefault();
                 var webClientOptions = controller.HttpContext.RequestServices.GetRequiredService<IOptions<WebClientOptions>>().Value;
 
-                if (!string.IsNullOrWhiteSpace(origin) &&
-                    webClientOptions.TrustedOrigins.Any(o => origin.Contains(o, StringComparison.OrdinalIgnoreCase)))
+                // Tam eşleşme: "Contains" ile "https://localhost:5000.evil.com" gibi originler de kabul ediliyordu.
+                if (IsTrustedOrigin(origin, webClientOptions.TrustedOrigins))
                 {
                     clientType = WebClient;
                 }

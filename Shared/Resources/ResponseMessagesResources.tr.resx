@@ -135,4 +135,85 @@
   <data name="1002" xml:space="preserve">
     <value>Doğrulama hatası.</value>
   </data>
+  <data name="3011" xml:space="preserve">
+    <value>Lütfen geçerli bir e-posta adresi girin.</value>
+  </data>
+  <data name="3012" xml:space="preserve">
+    <value>E-posta boş olamaz.</value>
+  </data>
+  <data name="3013" xml:space="preserve">
+    <value>Şifre zorunludur.</value>
+  </data>
+  <data name="3014" xml:space="preserve">
+    <value>IP adresi zorunludur.</value>
+  </data>
+  <data name="1005" xml:space="preserve">
+    <value>Sayfa numarası 1 veya daha büyük olmalıdır.</value>
+  </data>
+  <data name="1006" xml:space="preserve">
+    <value>Sayfa boyutu 1 ile 100 arasında olmalıdır.</value>
+  </data>
+  <data name="3015" xml:space="preserve">
+    <value>İsim alanı zorunludur.</value>
+  </data>
+  <data name="3016" xml:space="preserve">
+    <value>Soyisim alanı zorunludur.</value>
+  </data>
+  <data name="3017" xml:space="preserve">
+    <value>Şifre en az 8 karakter olmalıdır.</value>
+  </data>
+  <data name="3020" xml:space="preserve">
+    <value>E-posta veya şifre hatalı.</value>
+  </data>
+  <data name="3021" xml:space="preserve">
+    <value>Bu e-posta adresiyle kayıtlı bir kullanıcı zaten var.</value>
+  </data>
+  <data name="4001" xml:space="preserve">
+    <value>Token geçersiz veya süresi dolmuş.</value>
+  </data>
+  <data name="4002" xml:space="preserve">
+    <value>Kimlik doğrulama token'ı eksik.</value>
+  </data>
+  <data name="4003" xml:space="preserve">
+    <value>CSRF cookie'si eksik.</value>
+  </data>
+  <data name="4004" xml:space="preserve">
+    <value>CSRF header'ı eksik.</value>
+  </data>
+  <data name="4005" xml:space="preserve">
+    <value>CSRF doğrulaması başarısız.</value>
+  </data>
+  <data name="4006" xml:space="preserve">
+    <value>CSRF token imzası geçersiz.</value>
+  </data>
+  <data name="4007" xml:space="preserve">
+    <value>Geçerli bir Idempotency-Key header'ı (en fazla 200 karakter) zorunludur.</value>
+  </data>
+  <data name="4008" xml:space="preserve">
+    <value>Aynı idempotency anahtarına sahip bir istek hâlâ işleniyor.</value>
+  </data>
+  <data name="4009" xml:space="preserve">
+    <value>İstek gövdesinde tehlikeli olabilecek içerik tespit edildi.</value>
+  </data>
+  <data name="4010" xml:space="preserve">
+    <value>Sorgu parametrelerinde tehlikeli olabilecek içerik tespit edildi.</value>
+  </data>
+  <data name="4011" xml:space="preserve">
+    <value>İstek gövdesi çok büyük.</value>
+  </data>
+  <data name="4012" xml:space="preserve">
+    <value>İstek gövdesi geçerli bir JSON değil.</value>
+  </data>
+  <data name="4013" xml:space="preserve">
+    <value>Bu idempotency anahtarı farklı bir istekle zaten kullanılmış.</value>
+  </data>
+  <data name="1004" xml:space="preserve">
+    <value>Bu işlem için yetkiniz yok.</value>
+  </data>
+  <data name="3022" xml:space="preserve">
+    <value>Çok fazla hatalı giriş denemesi nedeniyle hesap geçici olarak kilitlendi. Lütfen daha sonra tekrar deneyin.</value>
+  </data>
+  <data name="3023" xml:space="preserve">
+    <value>Hesap aktif değil.</value>
+  </data>
 </root>

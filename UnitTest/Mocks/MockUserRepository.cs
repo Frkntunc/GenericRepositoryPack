@@ -1,46 +1,41 @@
 ﻿using ApplicationService.Repositories;
 using Domain.Entities;
 using Moq;
-using Shared.Enums;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace UnitTest.Mocks
 {
     public static class MockUserRepository
     {
-        public static Mock<IUserRepository> GetUserRepository()
+        public const string ExistingEmail = "deneme@deneme.com";
+
+        /// <summary>
+        /// Bellek içi kullanıcı listesiyle çalışan bir IUserRepository mock'u döner.
+        /// </summary>
+        public static Mock<IUserRepository> GetUserRepository(List<User>? userList = null)
         {
-            var userList = new List<User>()
+            userList ??= new List<User>
             {
-                User.Create("deneme@deneme.com", "Deneme", "Deneme", "passwordhash")
+                User.Create(ExistingEmail, "Deneme", "Deneme", "passwordhash")
             };
 
             var mockRepo = new Mock<IUserRepository>();
 
-            mockRepo.Setup(x => x.GetAllAsync()).ReturnsAsync(userList);
+            mockRepo.Setup(x => x.GetAllAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => userList);
 
-            mockRepo.Setup(x => x.GetByIdAsync(It.IsAny<int>())).ReturnsAsync((int i) => userList.SingleOrDefault(a => a.Id == i));
+            mockRepo.Setup(x => x.GetByIdAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((long id, CancellationToken _) => userList.SingleOrDefault(a => a.Id == id)!);
 
-            mockRepo.Setup(x => x.AddAsync(It.IsAny<User>())).Callback((User user) =>
-            {
-                userList.Add(user);
-            });
+            mockRepo.Setup(x => x.ExistsByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string email, CancellationToken _) =>
+                    userList.Any(u => string.Equals(u.Email, email, StringComparison.OrdinalIgnoreCase)));
 
-            mockRepo.Setup(x => x.Update(It.IsAny<User>())).Callback((User user) =>
-            {
-                var org = userList.Where(a => a.Id == user.Id).Single();
-
-                if (org == null)
-                    throw new InvalidOperationException();
-
-                org.SetEmail(user.Email);
-                org.SetFirstName(user.FirstName);
-                org.SetLastName(user.LastName);
-            });
+            mockRepo.Setup(x => x.AddAsync(It.IsAny<User>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((User user, CancellationToken _) =>
+                {
+                    userList.Add(user);
+                    return user;
+                });
 
             return mockRepo;
         }

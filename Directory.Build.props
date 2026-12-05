@@ -1,0 +1,12 @@
+<Project>
+  <!--
+    CI'da (GitHub Actions CI=true ortam değişkenini otomatik verir) derleyici uyarıları hata sayılır; yeni uyarı birikmez.
+    NuGet güvenlik denetimi uyarıları (NU190x) hata sayılmaz: yeni bir advisory yayınlandığında kodla ilgisiz
+    biçimde build'i kırmasın diye ayrı bir adımda raporlanır.
+  -->
+  <PropertyGroup Condition="'$(CI)' == 'true'">
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+</Project>

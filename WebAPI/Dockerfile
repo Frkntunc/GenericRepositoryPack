@@ -1,39 +1,31 @@
-# GenericRepositoryPack/Src/WebAPI/Dockerfile
+# Build context: depo kökü (docker build -f WebAPI/Dockerfile .)
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
-# KRİTİK NOKTA: Sadece WebAPI değil, bağımlı olduğu diğer projelerin .csproj dosyalarını da
+# Önce sadece proje dosyaları kopyalanır; kaynak kod değişse de restore katmanı cache'ten gelir.
+COPY ["WebAPI/WebAPI.csproj", "WebAPI/"]
+COPY ["Application/ApplicationService.csproj", "Application/"]
+COPY ["Domain/Domain.csproj", "Domain/"]
+COPY ["Infrastructure/Infrastructure.csproj", "Infrastructure/"]
+COPY ["Persistence/Persistence.csproj", "Persistence/"]
+COPY ["Shared/Shared.csproj", "Shared/"]
+RUN dotnet restore "WebAPI/WebAPI.csproj"
 
-COPY ["WebAPI/GenericRepositoryPack.WebAPI.csproj", "WebAPI/"]
-COPY ["Application/GenericRepositoryPack.ApplicationService.csproj", "Application/"]
-COPY ["Domain/GenericRepositoryPack.Domain.csproj", "Domain/"]
-COPY ["Infrastructure/GenericRepositoryPack.Infrastructure.csproj", "Infrastructure/"]
-COPY ["Persistence/GenericRepositoryPack.Persistence.csproj", "Persistence/"]
-COPY ["Shared/GenericRepositoryPack.Shared.csproj", "Shared/"]
-
-# Bağımlılıkları yükle (Restore)
-RUN dotnet restore "WebAPI/GenericRepositoryPack.WebAPI.csproj"
-
-# Kalan tüm kaynak kodlarını kopyala
-# (Docker context 'GenericRepositoryPack' klasörü olacağı için, tüm projeler kopyalanır)
 COPY . .
-
-# Çalışma dizinini API projesinin içine taşı
-WORKDIR "/src/WebAPI"
-
-# Build ve Publish
-RUN dotnet build "GenericRepositoryPack.WebAPI.csproj" -c Release -o /app/build
-FROM build AS publish
-RUN dotnet publish "GenericRepositoryPack.WebAPI.csproj" -c Release -o /app/publish /p:UseAppHost=false
+RUN dotnet publish "WebAPI/WebAPI.csproj" -c Release -o /app/publish --no-restore /p:UseAppHost=false
 
 # Runtime
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
+
+# Uygulama root olmayan "app" kullanıcısıyla çalışır; Serilog dosya log'ları için yazılabilir klasör.
+RUN mkdir -p /app/Logs && chown -R $APP_UID /app/Logs
+
+COPY --from=build /app/publish .
+
+ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
-EXPOSE 8081
+USER $APP_UID
 
-RUN apt-get update && apt-get install -y libgssapi-krb5-2 && rm -rf /var/lib/apt/lists/*
-
-COPY --from=publish /app/publish .
-ENTRYPOINT ["dotnet", "GenericRepositoryPack.WebAPI.dll"]
+ENTRYPOINT ["dotnet", "WebAPI.dll"]

@@ -33,32 +33,50 @@ public class ExceptionHandlingMiddleware
     private async Task HandleExceptionAsync(HttpContext context, Exception ex)
     {
         var responseCode = ResponseCodes.UnexpectedError;
+        var errors = new List<string>();
 
         if (ex is BaseAppException bex)
         {
             responseCode = bex.ResponseCode;
         }
 
+        if (ex is ValidationException vex)
+        {
+            errors.AddRange(vex.Errors);
+        }
+
         var httpStatus = ResponseCodeMapper.GetHttpStatus(responseCode);
         var message = MessageResolver.GetResponseMessage(responseCode);
 
-        _logger.LogError(ex,
-            $"GlobalException. ResponseCode: {responseCode}, Message: {ex.Message}, LocalizedMessage: {message}");
+        // İş/doğrulama hataları beklenen durumlardır; sadece sunucu hataları Error seviyesinde loglanır.
+        if (httpStatus >= 500)
+        {
+            _logger.LogError(ex, "GlobalException. ResponseCode: {ResponseCode}, LocalizedMessage: {LocalizedMessage}",
+                responseCode, message);
+        }
+        else
+        {
+            _logger.LogWarning("Handled application exception. ResponseCode: {ResponseCode}, Errors: {Errors}",
+                responseCode, errors);
+        }
+
+        if (context.Response.HasStarted)
+        {
+            // Yanıt gövdesi yazılmaya başladıysa durum kodu artık değiştirilemez.
+            return;
+        }
 
         var apiResponse = new ApiResponse
         {
             Success = false,
             Status = httpStatus,
             Message = message,
-            ResponseCode = responseCode
+            ResponseCode = responseCode,
+            Errors = errors
         };
 
         context.Response.ContentType = "application/json";
         context.Response.StatusCode = httpStatus;
-
-        if (!context.Response.HasStarted)
-        {
-            await context.Response.WriteAsJsonAsync(apiResponse);
-        }
+        await context.Response.WriteAsJsonAsync(apiResponse);
     }
 }

@@ -1,46 +1,42 @@
 ﻿using ApplicationService.Services.Common;
 using Microsoft.AspNetCore.Authorization;
-using Shared.Constants;
-using Shared.Exceptions;
-using Shared.Static;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 
 namespace WebAPI.Auth
 {
+    /// <summary>
+    /// Kullanıcının izinlerini cache'ten (yoksa veritabanından) okuyarak PermissionRequirement'ı değerlendirir.
+    /// Gereksinim karşılanmazsa context başarısız kalır; 401/403 yanıtını ApiAuthorizationResultHandler üretir.
+    /// </summary>
     public class PermissionAuthorizationHandler : AuthorizationHandler<PermissionRequirement>
     {
-        private readonly ICacheService _cache;
-        public PermissionAuthorizationHandler(ICacheService cache)
+        private readonly IUserPermissionService _permissionService;
+
+        public PermissionAuthorizationHandler(IUserPermissionService permissionService)
         {
-            _cache = cache;
+            _permissionService = permissionService;
         }
-        protected async override Task HandleRequirementAsync(
+
+        protected override async Task HandleRequirementAsync(
             AuthorizationHandlerContext context,
             PermissionRequirement requirement)
         {
-            if (context.User == null || !context.User.Identity.IsAuthenticated)
+            if (context.User?.Identity?.IsAuthenticated != true)
+                return;
+
+            var userIdValue = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                           ?? context.User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+
+            if (!long.TryParse(userIdValue, out var userId))
+                return;
+
+            var permissions = await _permissionService.GetPermissionsAsync(userId);
+
+            if (permissions.Contains(requirement.Permission, StringComparer.OrdinalIgnoreCase))
             {
-                throw new UnauthorizedException(ResponseCodes.UnauthorizedError);
+                context.Succeed(requirement);
             }
-
-            var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
-                      ?? context.User.FindFirstValue(JwtRegisteredClaimNames.Sub);
-
-            if (string.IsNullOrEmpty(userId))
-            {
-                throw new UnauthorizedException(ResponseCodes.UnauthorizedError);
-            }
-
-            string cacheKey = CacheKeys.Permission + userId;
-            var permissions = await _cache.GetAsync<List<string>>(cacheKey);
-
-            if (permissions == null || !permissions.Contains(requirement.Permission))
-            {
-                throw new UnauthorizedException(ResponseCodes.UnauthorizedError);
-            }
-
-            context.Succeed(requirement);
         }
     }
 }

@@ -27,6 +27,7 @@ namespace WebAPI.Helper
             // bu yüzden her bilinmeyen politikayı bir PermissionRequirement olarak kabul ediyoruz.
 
             var policy = new AuthorizationPolicyBuilder();
+            policy.RequireAuthenticatedUser();
             policy.AddRequirements(new PermissionRequirement(policyName));
             return Task.FromResult(policy.Build())!;
         }

@@ -14,5 +14,10 @@ namespace Domain.Entities
 
         public Role Role { get; private set; } = default!;
         public Permission Permission { get; private set; } = default!;
+
+        private RolePermission() { }
+
+        public static RolePermission Create(Role role, Permission permission) =>
+            new() { Role = role, Permission = permission };
     }
 }

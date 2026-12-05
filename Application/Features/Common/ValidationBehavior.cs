@@ -1,5 +1,8 @@
 ﻿using FluentValidation;
 using MediatR;
+using Shared.Constants;
+using Shared.Helpers;
+using AppValidationException = Shared.Exceptions.ValidationException;
 
 namespace ApplicationService.Features.Common
 {
@@ -22,10 +25,27 @@ namespace ApplicationService.Features.Common
             var validationResults = await Task.WhenAll(_validators.Select(v => v.ValidateAsync(context, cancellationToken)));
             var failures = validationResults.SelectMany(r => r.Errors).Where(f => f != null).ToList();
 
-            if (failures.Any())
-                throw new ValidationException(failures);
+            if (failures.Count > 0)
+            {
+                // FluentValidation hatası uygulamanın kendi ValidationException'ına çevrilir;
+                // böylece global hata yöneticisi 400 döner ve alan bazlı hataları istemciye iletir.
+                // WithErrorCode ile verilen kodun yerelleştirilmiş mesajı varsa o, yoksa validator mesajı kullanılır.
+                var errors = failures
+                    .Select(f => $"{f.PropertyName}: {ResolveMessage(f)}")
+                    .Distinct()
+                    .ToList();
+
+                throw new AppValidationException(ResponseCodes.ValidationError, errors);
+            }
 
             return await next();
+        }
+
+        private static string ResolveMessage(FluentValidation.Results.ValidationFailure failure)
+        {
+            return MessageResolver.TryGetResponseMessage(failure.ErrorCode, out var message)
+                ? message
+                : failure.ErrorMessage;
         }
     }
 }

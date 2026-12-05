@@ -20,9 +20,17 @@ namespace WebAPI.Middleware
 
         private const int MaxRequestBodySize = 1_048_576; // 1 MB
 
-        // HTML tag pattern: <script>, <img onerror=...>, <svg onload=...>, javascript:, on* event handlers vb.
+        // Tehlikeli kalıplar:
+        //  - HTML tag'leri: <script>, <img ...>, <svg ...> vb.
+        //  - javascript: / vbscript: / data:text/html URI'leri
+        //  - Bilinen HTML event handler'ları (onerror=, onload= ...). Sadece bilinen adlar ve kelime başında
+        //    aranır; aksi halde "personId=5", "onlyActive=true", "condition=x" gibi meşru değerler reddediliyordu.
         private static readonly Regex HtmlTagPattern = new(
-            @"<\s*\/?\s*[a-zA-Z][a-zA-Z0-9]*(?:\s[^>]*)?\s*\/?\s*>|javascript\s*:|on\w+\s*=",
+            // Tarayıcılar "<" işaretinden hemen sonra harf gelmiyorsa tag olarak yorumlamaz ("a < b" metindir).
+            @"<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s[^>]*)?\s*\/?\s*>" +
+            @"|(?:java|vb)script\s*:" +
+            @"|data\s*:\s*text\/html" +
+            @"|(?<![a-zA-Z0-9_])on(?:abort|afterprint|animation(?:start|end|iteration)|auxclick|beforeprint|beforeunload|blur|canplay|change|click|contextmenu|copy|cut|dblclick|drag|dragend|dragenter|dragleave|dragover|dragstart|drop|error|focus|focusin|focusout|hashchange|input|invalid|keydown|keypress|keyup|load|message|mousedown|mouseenter|mouseleave|mousemove|mouseout|mouseover|mouseup|paste|pointer(?:down|up|over|out|enter|leave|move)|popstate|reset|resize|scroll|search|select|show|submit|toggle|touch(?:start|end|move)|transition(?:start|end|run)|unload|wheel)\s*=",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         public XssProtectionMiddleware(
@@ -197,7 +205,7 @@ namespace WebAPI.Middleware
             return false;
         }
 
-        private static bool ContainsXssPayload(string input)
+        public static bool ContainsXssPayload(string input)
         {
             if (string.IsNullOrEmpty(input))
                 return false;

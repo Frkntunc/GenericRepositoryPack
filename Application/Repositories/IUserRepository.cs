@@ -12,5 +12,7 @@ namespace ApplicationService.Repositories
     {
         Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken);
         Task<User?> GetByIdWithRolesAsync(long id, CancellationToken cancellationToken = default);
+        Task<bool> ExistsByEmailAsync(string email, CancellationToken cancellationToken = default);
+        Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(int page, int pageSize, CancellationToken cancellationToken = default);
     }
 }

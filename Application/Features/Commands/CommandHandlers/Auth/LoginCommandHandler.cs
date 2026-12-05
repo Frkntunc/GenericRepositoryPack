@@ -4,7 +4,6 @@ using ApplicationService.Services;
 using ApplicationService.Services.Common;
 using ApplicationService.SharedKernel.Auth;
 using ApplicationService.SharedKernel.Auth.Common;
-using Domain.Entities;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -12,71 +11,109 @@ using Shared.Constants;
 using Shared.DTOs.Auth;
 using Shared.DTOs.Common;
 using Shared.Options;
-using Shared.Static;
 
 namespace ApplicationService.Features.Commands.CommandHandlers.Auth
 {
     public class LoginCommandHandler : IRequestHandler<LoginCommand, ServiceResponse<LoginResponse>>
     {
+        // Kullanıcı bulunamadığında da hash doğrulaması yapılarak yanıt süresinden e-posta
+        // varlığının anlaşılması (user enumeration) zorlaştırılır.
+        private static readonly Lazy<string> DummyHash = new(() => new PasswordHasher().HashPassword(Guid.NewGuid().ToString()));
+
         private readonly ILogger<LoginCommandHandler> _logger;
-        private readonly IHashService _hashService;
+        private readonly IPasswordHasher _passwordHasher;
         private readonly IUserRepository _userRepository;
         private readonly JwtTokenService _tokenService;
         private readonly RefreshTokenService _refreshTokenService;
-        private readonly ICacheService _cache;
-        private readonly JwtOptions _jwtOptions;
+        private readonly IUserPermissionService _permissionService;
+        private readonly LockoutOptions _lockoutOptions;
+        private readonly TimeProvider _timeProvider;
 
-        public LoginCommandHandler(ILogger<LoginCommandHandler> logger, IHashService hashService, IUserRepository userRepository, JwtTokenService tokenService, RefreshTokenService refreshTokenService, ICacheService cache, IOptions<JwtOptions> jwtOptions)
+        public LoginCommandHandler(
+            ILogger<LoginCommandHandler> logger,
+            IPasswordHasher passwordHasher,
+            IUserRepository userRepository,
+            JwtTokenService tokenService,
+            RefreshTokenService refreshTokenService,
+            IUserPermissionService permissionService,
+            IOptions<LockoutOptions> lockoutOptions,
+            TimeProvider? timeProvider = null)
         {
             _logger = logger;
-            _hashService = hashService;
+            _passwordHasher = passwordHasher;
             _userRepository = userRepository;
             _tokenService = tokenService;
             _refreshTokenService = refreshTokenService;
-            _cache = cache;
-            _jwtOptions = jwtOptions.Value;
+            _permissionService = permissionService;
+            _lockoutOptions = lockoutOptions.Value;
+            _timeProvider = timeProvider ?? TimeProvider.System;
         }
 
         public async Task<ServiceResponse<LoginResponse>> Handle(LoginCommand request, CancellationToken cancellationToken)
         {
+            var now = _timeProvider.GetUtcNow().UtcDateTime;
             var user = await _userRepository.GetByEmailAsync(request.Email, cancellationToken);
 
             if (user == null)
             {
-                _logger.LogWarning("Email veya şifre hatalı");
+                _passwordHasher.VerifyPassword(DummyHash.Value, request.Password);
+                _logger.LogWarning("Login failed: unknown email. Ip: {IpAddress}", request.IpAddress);
                 return ServiceResponse<LoginResponse>.Fail(ResponseCodes.EmailOrPasswordWrong);
             }
 
-            var hashPassword = _hashService.HashWithSalt(request.Password);
-
-            if (hashPassword != user.PasswordHash)
+            // Kilitli hesapta şifre hiç denenmez; kaba kuvvet denemeleri kilit süresince boşa çıkar.
+            if (user.IsLockedOut(now))
             {
-                _logger.LogWarning("Email veya şifre hatalı");
+                _logger.LogWarning("Login rejected: account locked out. UserId: {UserId}", user.Id);
+                return ServiceResponse<LoginResponse>.Fail(ResponseCodes.UserLockedOut);
+            }
+
+            var verification = _passwordHasher.VerifyPassword(user.PasswordHash, request.Password);
+
+            if (verification == PasswordVerification.Failed)
+            {
+                // Değişiklik takip edilen entity üzerinde yapılır; UoW filtresi isteğin sonunda kaydeder.
+                var lockedOut = user.RegisterFailedLogin(
+                    _lockoutOptions.MaxFailedAccessAttempts,
+                    TimeSpan.FromMinutes(_lockoutOptions.LockoutMinutes),
+                    now);
+
+                if (lockedOut)
+                {
+                    _logger.LogWarning("Account locked out after repeated failed logins. UserId: {UserId}", user.Id);
+                    return ServiceResponse<LoginResponse>.Fail(ResponseCodes.UserLockedOut);
+                }
+
+                _logger.LogWarning("Login failed: wrong password. UserId: {UserId}", user.Id);
                 return ServiceResponse<LoginResponse>.Fail(ResponseCodes.EmailOrPasswordWrong);
+            }
+
+            // Hesap durumu şifre doğrulandıktan sonra açıklanır (aksi halde e-posta varlığı sızar).
+            if (!user.CanSignIn)
+            {
+                _logger.LogWarning("Login rejected: user is not active or blocked. UserId: {UserId}", user.Id);
+                return ServiceResponse<LoginResponse>.Fail(ResponseCodes.UserNotActive);
+            }
+
+            if (verification == PasswordVerification.SuccessRehashNeeded)
+            {
+                // Eski formattaki (SHA256) veya düşük maliyetli hash güncel PBKDF2 hash'e yükseltilir.
+                user.UpgradePasswordHash(_passwordHasher.HashPassword(request.Password));
+                _logger.LogInformation("Password hash upgraded. UserId: {UserId}", user.Id);
             }
 
             user.RecordLogin(request.IpAddress);
-            _userRepository.Update(user);
 
-            List<string> userPermissions = user.UserRoles
-                .SelectMany(ur => ur.Role?.RolePermissions ?? Enumerable.Empty<RolePermission>())
-                .Where(rp => rp.Permission != null && !string.IsNullOrEmpty(rp.Permission.Name))
-                .Select(rp => rp.Permission!.Name!)
-                .Distinct()
-                .ToList();
+            var userId = user.Id.ToString();
+            var permissions = await _permissionService.CachePermissionsAsync(user, cancellationToken);
+            var accessToken = _tokenService.GenerateToken(userId, permissions);
+            var refreshToken = await _refreshTokenService.CreateRefreshTokenAsync(userId, cancellationToken);
 
-            string cacheKey = CacheKeys.Permission + user.Id.ToString();
-            await _cache.SetAsync(cacheKey, userPermissions, absoluteExpireTime: TimeSpan.FromMinutes(Convert.ToDouble(_jwtOptions.AccessTokenExpirationMinutes)), cancellationToken: cancellationToken);
-
-            var accessToken = _tokenService.GenerateToken(user.Id.ToString(), userPermissions);
-            var refreshToken = await _refreshTokenService.CreateRefreshTokenAsync(user.Id.ToString(), cancellationToken);
-            var response = new LoginResponse
+            return ServiceResponse<LoginResponse>.Success(new LoginResponse
             {
                 AccessToken = accessToken,
                 RefreshToken = refreshToken.Token
-            };
-
-            return ServiceResponse<LoginResponse>.Success(response, ResponseCodes.Success);
+            }, ResponseCodes.Success);
         }
     }
 }

@@ -1,10 +1,14 @@
 ﻿using ApplicationService.Extensions;
 using Infrastructure.Extensions;
 using Microsoft.AspNetCore.Authorization;
+using Infrastructure.Seed;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.CookiePolicy;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.OpenApi.Models;
 using OpenTelemetry.Logs;
@@ -21,7 +25,9 @@ using Shared.Exceptions;
 using Shared.Options;
 using StackExchange.Redis;
 using System.Globalization;
+using System.Net;
 using System.Threading.RateLimiting;
+using WebAPI.HealthChecks;
 using WebAPI.Auth;
 using WebAPI.Extensions;
 using WebAPI.Filters;
@@ -70,13 +76,16 @@ builder.Services.AddOpenTelemetry()
     .WithTracing(tracing =>
     {
         tracing
-            .AddAspNetCoreInstrumentation()
-            .AddHttpClientInstrumentation()
-            .AddEntityFrameworkCoreInstrumentation(options =>
+            .AddAspNetCoreInstrumentation(options =>
             {
-                options.SetDbStatementForText = builder.Environment.IsDevelopment() ? true : false;
-            })// DB takibi
+                // Probe istekleri trace üretmesin.
+                options.Filter = ctx => !ctx.Request.Path.StartsWithSegments("/health");
+            })
+            .AddHttpClientInstrumentation()
+            .AddEntityFrameworkCoreInstrumentation() // DB takibi
             .AddRedisInstrumentation()
+            // MassTransit publish/send/consume span'leri; trace context mesaj header'larıyla servisler arası taşınır.
+            .AddSource(MassTransit.Logging.DiagnosticHeaders.DefaultListenerName)
             .AddOtlpExporter() // Veriyi 4317 portundaki Collector'a basar
             .SetSampler(new TraceIdRatioBasedSampler(1.0)); // Sistem prodda oturmaya başladığında zamanla düşür. 0.8 => 0.5 => 0.1
     })
@@ -86,6 +95,7 @@ builder.Services.AddOpenTelemetry()
             .AddAspNetCoreInstrumentation()
             .AddHttpClientInstrumentation()
             .AddRuntimeInstrumentation() // CPU/RAM gibi sistem metrikleri
+            .AddMeter(MassTransit.Monitoring.InstrumentationOptions.MeterName) // Mesaj sayıları, süreler, hatalar
             .AddOtlpExporter();
     });
 
@@ -95,78 +105,89 @@ builder.Services.AddOpenTelemetry()
 builder.WebHost.ConfigureKestrel(o => o.AddServerHeader = false);
 builder.Services.AddLocalization();
 
-var redisConnString = builder.Configuration.GetSection("Cache")["RedisConfiguration"];
+// Altyapı adresleri appsettings.json'da tutulmaz (yanlışlıkla prod'da localhost'a bağlanmamak için):
+// geliştirmede appsettings.Development.json, diğer ortamlarda ortam değişkenleri (Cache__RedisConfiguration vb.).
+var redisConnString = builder.Configuration["Cache:RedisConfiguration"];
+if (string.IsNullOrWhiteSpace(redisConnString))
+    throw new InvalidOperationException("Cache:RedisConfiguration is not configured.");
 var redisOptions = ConfigurationOptions.Parse(redisConnString);
 redisOptions.AbortOnConnectFail = false;
 
 var redisConnection = ConnectionMultiplexer.Connect(redisOptions);
 builder.Services.AddSingleton<IConnectionMultiplexer>(redisConnection);
 
-builder.Services.AddRateLimiter(options =>
-{
-    options.OnRejected = async (context, token) =>
-    {
-        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-        await context.HttpContext.Response.WriteAsJsonAsync(new { hata = "Too many requests. Try again later." }, cancellationToken: token);
-    };
-
-    // GLOBAL LIMIT
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-    {
-        if (!redisConnection.IsConnected) return RateLimitPartition.GetNoLimiter("Global");
-
-        return RedisRateLimitPartition.GetConcurrencyRateLimiter("GlobalLimit", _ => new RedisConcurrencyRateLimiterOptions
-        {
-            ConnectionMultiplexerFactory = () => redisConnection,
-            PermitLimit = 1000
-        });
-    });
-
-    // USER POLICY
-    options.AddPolicy("UserPolicy", context =>
-    {
-        var clientId = context.User.Identity?.IsAuthenticated == true
-            ? context.User.FindFirst("UserId")?.Value
-            : context.Connection.RemoteIpAddress?.ToString() ?? "anon";
-
-        if (!redisConnection.IsConnected) return RateLimitPartition.GetNoLimiter(clientId);
-
-        return RedisRateLimitPartition.GetSlidingWindowRateLimiter(clientId, _ => new RedisSlidingWindowRateLimiterOptions
-        {
-            ConnectionMultiplexerFactory = () => redisConnection,
-            PermitLimit = 50,
-            Window = TimeSpan.FromMinutes(1)
-        });
-    });
-
-    // STRICT LOGIN POLICY
-    options.AddPolicy("StrictLoginPolicy", context =>
-    {
-        var ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown-ip";
-
-        if (!redisConnection.IsConnected) return RateLimitPartition.GetNoLimiter(ip);
-
-        return RedisRateLimitPartition.GetFixedWindowRateLimiter($"login_{ip}", _ => new RedisFixedWindowRateLimiterOptions
-        {
-            ConnectionMultiplexerFactory = () => redisConnection,
-            PermitLimit = 5,
-            Window = TimeSpan.FromMinutes(1)
-        });
-    });
-});
+// Health checks (/health/live, /health/ready)
+builder.Services.AddAppHealthChecks();
 
 // Config binding
-builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection("Jwt"));
-builder.Services.Configure<CsrfOptions>(builder.Configuration.GetSection("Csrf"));
+// Secret'lar appsettings.json'da tutulmaz: geliştirmede appsettings.Development.json / user-secrets,
+// diğer ortamlarda ortam değişkenleri (Jwt__SecretKey, Csrf__SecretKey) ile verilir.
+// Eksik veya kısa secret ile uygulama açılışta hata verir.
+builder.Services.AddOptions<JwtOptions>()
+    .Bind(builder.Configuration.GetSection("Jwt"))
+    .Validate(o => !string.IsNullOrWhiteSpace(o.Issuer) && !string.IsNullOrWhiteSpace(o.Audience),
+        "Jwt:Issuer and Jwt:Audience must be configured.")
+    .Validate(o => !string.IsNullOrEmpty(o.SecretKey) && System.Text.Encoding.UTF8.GetByteCount(o.SecretKey) >= 32,
+        "Jwt:SecretKey must be configured and at least 32 bytes long.")
+    .ValidateOnStart();
+builder.Services.AddOptions<CsrfOptions>()
+    .Bind(builder.Configuration.GetSection("Csrf"))
+    .Validate(o => !string.IsNullOrEmpty(o.SecretKey) && System.Text.Encoding.UTF8.GetByteCount(o.SecretKey) >= 32,
+        "Csrf:SecretKey must be configured and at least 32 bytes long.")
+    .ValidateOnStart();
 builder.Services.Configure<CacheOptions>(builder.Configuration.GetSection("Cache"));
-builder.Services.Configure<ConnectionStringsOptions>(builder.Configuration.GetSection("ConnectionStrings"));
-builder.Services.Configure<QueueOptions>(builder.Configuration.GetSection("Queue"));
+builder.Services.AddOptions<ConnectionStringsOptions>()
+    .Bind(builder.Configuration.GetSection("ConnectionStrings"))
+    .Validate(o => !string.IsNullOrWhiteSpace(o.SqlServerConnectionString),
+        "ConnectionStrings:SqlServerConnectionString must be configured.")
+    .ValidateOnStart();
+builder.Services.AddOptions<QueueOptions>()
+    .Bind(builder.Configuration.GetSection("Queue"))
+    .Validate(o => !string.IsNullOrWhiteSpace(o.RabbitMqHost), "Queue:RabbitMqHost must be configured.")
+    .ValidateOnStart();
 builder.Services.Configure<CookieTokenOptions>(builder.Configuration.GetSection("CookieToken"));
 builder.Services.Configure<FileLoggingOptions>(builder.Configuration.GetSection("FileLogging"));
 builder.Services.Configure<AuthMiddlewareOptions>(builder.Configuration.GetSection("AuthMiddleware"));
 builder.Services.Configure<SecurityHeaderOptions>(builder.Configuration.GetSection("SecurityHeader"));
 builder.Services.Configure<AppLocalizationOptions>(builder.Configuration.GetSection("Localization"));
 builder.Services.Configure<WebClientOptions>(builder.Configuration.GetSection("WebClient"));
+builder.Services.Configure<LockoutOptions>(builder.Configuration.GetSection("Lockout"));
+builder.Services.Configure<SeedOptions>(builder.Configuration.GetSection("Seed"));
+
+// Rate limiting (Redis yoksa bellek içi limiter'a düşer)
+var rateLimitingOptions = builder.Configuration.GetSection("RateLimiting").Get<RateLimitingOptions>() ?? new RateLimitingOptions();
+builder.Services.AddAppRateLimiting(redisConnection, rateLimitingOptions);
+
+// Proxy arkasında gerçek istemci IP'si ve şeması: sadece güvenilen proxy'lerden gelen X-Forwarded-* başlıkları dikkate alınır.
+// Varsayılan olarak sadece loopback güvenilir; reverse proxy / load balancer adresleri ForwardedHeaders:KnownProxies
+// veya ForwardedHeaders:KnownNetworks (CIDR) ile tanımlanmalıdır.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+
+    foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [])
+    {
+        options.KnownProxies.Add(IPAddress.Parse(proxy));
+    }
+
+    foreach (var network in builder.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [])
+    {
+        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+    }
+});
+
+// CORS: sadece güvenilen web istemcisi originleri, cookie (credentials) ile.
+const string WebClientCorsPolicy = "WebClient";
+var trustedOrigins = builder.Configuration.GetSection("WebClient:TrustedOrigins").Get<string[]>() ?? [];
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy(WebClientCorsPolicy, policy => policy
+        .WithOrigins(trustedOrigins)
+        .AllowCredentials()
+        .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE")
+        .WithHeaders("Content-Type", "Authorization", "Accept-Language", "X-Client-Type", "Idempotency-Key",
+            builder.Configuration["Csrf:HeaderName"] ?? "X-CSRF-TOKEN"));
+});
 
 // Katman bağımlılıkları
 builder.Services.AddApplicationServices(builder.Configuration);
@@ -208,15 +229,21 @@ builder.Services.AddSwaggerGen(opt =>
 
 builder.Services.AddAuthorization();
 
-builder.Services.AddSingleton<IAuthorizationHandler, PermissionAuthorizationHandler>();
+// İzin handler'ı scoped: izinleri IUserPermissionService ile (cache, yoksa DB) okur.
+builder.Services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
 builder.Services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
+// Yetkisiz isteklere ApiResponse formatında 401/403 döner.
+builder.Services.AddSingleton<IAuthorizationMiddlewareResultHandler, ApiAuthorizationResultHandler>();
 
 // Cookie ayarları
 builder.Services.Configure<CookiePolicyOptions>(opt =>
 {
     opt.Secure = CookieSecurePolicy.Always;
     opt.MinimumSameSitePolicy = SameSiteMode.Strict;
-    opt.HttpOnly = HttpOnlyPolicy.Always;
+    // HttpOnly cookie bazında belirlenir (CookieHelper): access/refresh token HttpOnly'dir; CSRF cookie ise
+    // double-submit için JavaScript tarafından okunabilmelidir. "Always" CSRF cookie'sini de HttpOnly yapıp
+    // tarayıcı istemcilerinde tüm POST/PUT/DELETE isteklerini kırıyordu.
+    opt.HttpOnly = HttpOnlyPolicy.None;
 });
 
 // Controllers + Filters
@@ -243,8 +270,9 @@ var app = builder.Build();
 // -------------------------------------------------
 // Middleware pipeline
 // -------------------------------------------------
-app.UseSerilogRequestLogging();
-app.UseMiddleware<ExceptionHandlingMiddleware>();
+
+// Gerçek istemci IP'si her şeyden önce çözülmeli (log, rate limit, login IP kaydı bunu kullanır).
+app.UseForwardedHeaders();
 
 var supportedCultures = new[] { "en", "tr" };
 var localizationOptions = new RequestLocalizationOptions
@@ -256,10 +284,16 @@ var localizationOptions = new RequestLocalizationOptions
 
 // Accept-Language header’ını dikkate al
 localizationOptions.RequestCultureProviders.Insert(0, new AcceptLanguageHeaderRequestCultureProvider());
-app.UseForwardedHeaders(); // Proxy arkasında çalışıyorsa gerçek IP'yi alabilmek için
+
+// Localization, exception handler'dan ÖNCE çalışmalı; aksi halde exception'lardan üretilen mesajlar
+// her zaman varsayılan dilde döner (kültür, iç middleware'den dönüşte geri alınır).
+app.UseRequestLocalization(localizationOptions);
+app.UseSerilogRequestLogging();
+app.UseMiddleware<ExceptionHandlingMiddleware>();
 
 app.UseRouting();
-app.UseRequestLocalization(localizationOptions);
+// CORS preflight (OPTIONS) istekleri kimlik doğrulamadan önce yanıtlanmalı.
+app.UseCors(WebClientCorsPolicy);
 app.UseCookiePolicy();
 app.UseMiddleware<JwtCookieMiddleware>();
 app.UseMiddleware<AuthMiddleware>();
@@ -269,11 +303,20 @@ app.UseMiddleware<IdempotencyMiddleware>();
 app.UseXssProtection(options => { options.SanitizeRequests = true; });
 app.UseMiddleware<CsrfMiddleware>();
 
-// Database migration
+// Secret/ayar doğrulaması veritabanına dokunmadan ÖNCE yapılır (ValidateOnStart ancak host başlarken çalışır).
+_ = app.Services.GetRequiredService<IOptions<JwtOptions>>().Value;
+_ = app.Services.GetRequiredService<IOptions<CsrfOptions>>().Value;
+_ = app.Services.GetRequiredService<IOptions<ConnectionStringsOptions>>().Value;
+_ = app.Services.GetRequiredService<IOptions<QueueOptions>>().Value;
+
+// Database migration + seed
 using (var scope = app.Services.CreateScope())
 {
     var tracker = scope.ServiceProvider.GetRequiredService<MigrationTracker>();
     await tracker.ApplyMigrationsAsync();
+
+    var seeder = scope.ServiceProvider.GetRequiredService<DatabaseSeeder>();
+    await seeder.SeedAsync();
 }
 
 // Gereksiz headerları kaldır
@@ -293,10 +336,14 @@ if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
+    app.MapGet("/", () => Results.Redirect("/swagger"));
 }
 
-// Default redirect
-app.MapGet("/", () => Results.Redirect("/swagger"));
-app.MapControllers().RequireRateLimiting("UserPolicy");
+// Rate limit politikaları controller/action attribute'larıyla uygulanır (BaseController: UserPolicy, login: StrictLoginPolicy).
+app.MapAppHealthChecks();
+app.MapControllers();
 
 app.Run();
+
+// WebApplicationFactory (entegrasyon testleri) için Program sınıfını erişilebilir kılar.
+public partial class Program { }

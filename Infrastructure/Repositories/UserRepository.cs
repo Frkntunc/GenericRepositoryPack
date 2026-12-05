@@ -35,4 +35,23 @@ public class UserRepository : RepositoryBase<User>, IUserRepository
                 .ThenInclude(rp => rp.Permission)
             .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
     }
+
+    public Task<bool> ExistsByEmailAsync(string email, CancellationToken cancellationToken = default)
+    {
+        return dbContext.User.AsNoTracking().AnyAsync(u => u.Email == email, cancellationToken);
+    }
+
+    public async Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        var query = dbContext.User.AsNoTracking();
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
+            .OrderBy(u => u.Id) // Sayfalamada kararlı sıralama şart
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        return (items, totalCount);
+    }
 }

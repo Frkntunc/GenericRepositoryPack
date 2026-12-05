@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Options;
 using Shared.Options;
 using System;
+using System.Buffers.Text;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,7 +21,10 @@ namespace ApplicationService.Services
         public string GenerateToken()
         {
             var randomBytes = RandomNumberGenerator.GetBytes(32);
-            var randomPart = Convert.ToBase64String(randomBytes);
+            // Base64Url: "+", "/", "=" içermez. Standart Base64 cookie yazılırken URL-encode edilir; tarayıcıda
+            // document.cookie ile okunup header'a konan değer (%2B...) sunucuda çözülmüş cookie ile eşleşmez ve
+            // cookie tabanlı her POST/PUT/DELETE 403 alırdı.
+            var randomPart = Base64Url.EncodeToString(randomBytes);
 
             var signature = ComputeHmac(randomPart);
 
@@ -50,7 +54,7 @@ namespace ApplicationService.Services
         {
             using var hmac = new HMACSHA256(_secretKey);
             var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(data));
-            return Convert.ToBase64String(hash);
+            return Base64Url.EncodeToString(hash);
         }
     }
 }

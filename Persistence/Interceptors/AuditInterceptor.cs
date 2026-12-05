@@ -9,6 +9,8 @@ namespace Persistence.Interceptors
 {
     public class AuditInterceptor : SaveChangesInterceptor
     {
+        public const string RedactedValue = "***";
+
         private readonly IUserContext _currentUserService;
 
         public AuditInterceptor(IUserContext currentUserService)
@@ -42,8 +44,8 @@ namespace Persistence.Interceptors
                     entry.State.ToString()
                 );
 
-                var oldValues = new Dictionary<string, object>();
-                var newValues = new Dictionary<string, object>();
+                var oldValues = new Dictionary<string, object?>();
+                var newValues = new Dictionary<string, object?>();
                 var affectedColumns = new List<string>();
 
                 foreach (var property in entry.Properties)
@@ -51,26 +53,34 @@ namespace Persistence.Interceptors
                     string propertyName = property.Metadata.Name;
                     if (property.IsTemporary) continue; // ID oluşmadıysa geç
 
+                    // [SensitiveData] alanların değeri audit'e yazılmaz; sadece değiştiği görünür.
+                    var isSensitive = property.Metadata.PropertyInfo?.IsDefined(typeof(SensitiveDataAttribute), inherit: true) == true;
+                    object? Value(object? v) => isSensitive ? RedactedValue : v;
+
                     switch (entry.State)
                     {
                         case EntityState.Added:
-                            newValues[propertyName] = property.CurrentValue;
+                            newValues[propertyName] = Value(property.CurrentValue);
                             break;
 
                         case EntityState.Deleted:
-                            oldValues[propertyName] = property.OriginalValue;
+                            oldValues[propertyName] = Value(property.OriginalValue);
                             break;
 
                         case EntityState.Modified:
-                            if (property.IsModified)
+                            if (property.IsModified && !Equals(property.OriginalValue, property.CurrentValue))
                             {
-                                oldValues[propertyName] = property.OriginalValue;
-                                newValues[propertyName] = property.CurrentValue;
+                                oldValues[propertyName] = Value(property.OriginalValue);
+                                newValues[propertyName] = Value(property.CurrentValue);
                                 affectedColumns.Add(propertyName);
                             }
                             break;
                     }
                 }
+
+                // Gerçekte hiçbir değer değişmediyse (ör. tüm kolonları Modified işaretleyen eski Update kullanımı) kayıt atma.
+                if (entry.State == EntityState.Modified && affectedColumns.Count == 0)
+                    continue;
 
                 auditEntry.SetOldValues(oldValues.Count == 0 ? null : JsonSerializer.Serialize(oldValues));
                 auditEntry.SetNewValues(newValues.Count == 0 ? null : JsonSerializer.Serialize(newValues));
@@ -81,9 +91,10 @@ namespace Persistence.Interceptors
                 // Update/Delete için:
                 if (entry.State != EntityState.Added)
                 {
-                    // Entity'nin Primary Key değerini bulma mantığı buraya eklenebilir.
-                    // Basit haliyle:
-                    // auditEntry.PrimaryKey = entry.Property("Id").CurrentValue.ToString();
+                    var keyValues = entry.Properties
+                        .Where(p => p.Metadata.IsPrimaryKey())
+                        .Select(p => Convert.ToString(p.CurrentValue, System.Globalization.CultureInfo.InvariantCulture));
+                    auditEntry.SetPrimaryKey(string.Join(",", keyValues));
                 }
 
                 auditEntries.Add(auditEntry);

@@ -75,3 +75,58 @@ Proje, karmaşıklığı yönetmek ve sürdürülebilirliği artırmak için mod
 | Validasyon             | FluentValidation                   |
 | Dokümantasyon          | Swagger                     |
 
+| Mesajlaşma             | MassTransit + RabbitMQ (EF Core transactional outbox) |
+| Cache / Rate limit     | Redis |
+| Test                   | xUnit, Testcontainers (SQL Server, Redis, RabbitMQ) |
+
+---
+
+## Çalıştırma
+
+### Docker Compose (önerilen)
+
+```bash
+cp .env.example .env        # isteğe bağlı: şifreleri/secret'ları değiştirin
+docker compose up -d --build
+```
+
+- API: http://localhost:8080 (Swagger: `/swagger`)
+- Sağlık: `GET /health/live` (süreç ayakta mı), `GET /health/ready` (SQL Server, Redis, RabbitMQ)
+- İlk açılışta migration'lar uygulanır ve `.env`'deki `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` ile bir admin kullanıcı oluşturulur.
+- Gözlemlenebilirlik araçları (OTel Collector, Elasticsearch, Kibana, Prometheus, Grafana) isteğe bağlıdır:
+  `docker compose --profile observability up -d --build`
+
+### Yerel (IDE / `dotnet run`)
+
+`ASPNETCORE_ENVIRONMENT=Development` ile `appsettings.Development.json` kullanılır (LocalDB, `localhost` Redis/RabbitMQ, yalnızca yerel secret'lar). Admin kullanıcı için:
+
+```bash
+dotnet user-secrets set "Seed:AdminEmail" "admin@local.test" --project WebAPI
+dotnet user-secrets set "Seed:AdminPassword" "<en az 8 karakter>" --project WebAPI
+```
+
+### Yapılandırma
+
+`appsettings.json` ortamdan bağımsız ayarları içerir; altyapı adresleri ve secret'lar bilerek boştur. Development dışındaki ortamlarda şu değerler ortam değişkeniyle verilmelidir, aksi halde uygulama açılışta anlaşılır bir hatayla durur:
+
+| Ayar | Ortam değişkeni |
+|------|-----------------|
+| SQL Server | `ConnectionStrings__SqlServerConnectionString` |
+| Redis | `Cache__RedisConfiguration` |
+| RabbitMQ | `Queue__RabbitMqHost`, `Queue__RabbitMqPort`, `Queue__RabbitMqUsername`, `Queue__RabbitMqPassword` |
+| JWT / CSRF (≥ 32 byte) | `Jwt__SecretKey`, `Csrf__SecretKey` |
+| Tarayıcı istemcisi origin'leri | `WebClient__TrustedOrigins__0`, `__1`, ... |
+| Proxy arkasında çalışma | `ForwardedHeaders__KnownProxies__0`, `ForwardedHeaders__KnownNetworks__0` |
+
+### Testler
+
+```bash
+dotnet test UnitTest          # birim testleri (Docker gerekmez)
+dotnet test IntegrationTest   # uçtan uca testler; Docker çalışıyor olmalı (Testcontainers)
+```
+
+Entegrasyon testleri uygulamayı gerçek SQL Server, Redis ve RabbitMQ container'larıyla başlatır; migration zinciri, login/refresh token rotasyonu, CSRF, rate limit ve outbox → RabbitMQ → cache invalidation akışı doğrulanır.
+
+### CI
+
+`.github/workflows/ci.yml` her push/PR'da derleme (uyarılar hata sayılır), birim testleri, entegrasyon testleri ve Docker imajı derlemesini çalıştırır.

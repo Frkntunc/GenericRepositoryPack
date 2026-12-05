@@ -5,7 +5,6 @@ using MediatR;
 using Microsoft.Extensions.Logging;
 using Shared.Constants;
 using Shared.DTOs.Common;
-using Shared.Static;
 
 namespace ApplicationService.Features.Commands.CommandHandlers.Auth
 {
@@ -13,24 +12,26 @@ namespace ApplicationService.Features.Commands.CommandHandlers.Auth
     {
         private readonly ILogger<LogoutCommandHandler> _logger;
         private readonly RefreshTokenService _refreshTokenService;
-        private readonly ICacheService _cache;
+        private readonly IUserPermissionService _permissionService;
 
         public LogoutCommandHandler(
             ILogger<LogoutCommandHandler> logger,
             RefreshTokenService refreshTokenService,
-            ICacheService cache)
+            IUserPermissionService permissionService)
         {
             _logger = logger;
             _refreshTokenService = refreshTokenService;
-            _cache = cache;
+            _permissionService = permissionService;
         }
 
         public async Task<ServiceResponse<bool>> Handle(LogoutCommand request, CancellationToken cancellationToken)
         {
             await _refreshTokenService.RevokeAllTokensByUserId(request.UserId, cancellationToken);
 
-            string cacheKey = CacheKeys.Permission + request.UserId;
-            await _cache.RemoveAsync(cacheKey, cancellationToken);
+            if (long.TryParse(request.UserId, out var userId))
+            {
+                await _permissionService.InvalidateAsync(userId, cancellationToken);
+            }
 
             _logger.LogInformation("Kullanıcı çıkış yaptı. UserId: {UserId}", request.UserId);
 

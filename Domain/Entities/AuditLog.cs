@@ -22,29 +22,34 @@ namespace Domain.Entities
         public string Type { get; private set; }
         public string TableName { get; private set; }
         public DateTime DateTime { get; private set; }
-        public string OldValues { get; private set; } = null;
-        public string NewValues { get; private set; }
-        public string AffectedColumns { get; private set; } = null;
-        public string PrimaryKey { get; private set; } = null;
+        public string? OldValues { get; private set; }
+        public string? NewValues { get; private set; }
+        public string? AffectedColumns { get; private set; }
+        public string? PrimaryKey { get; private set; }
 
         public static AuditLog Create(string tableName, string userId, DateTime dateTime, string type)
         {
             return new AuditLog(tableName, userId, dateTime, type);
         }
 
-        public void SetOldValues(string oldValues)
+        public void SetOldValues(string? oldValues)
         {
             OldValues = oldValues;
         }
 
-        public void SetNewValues(string newValues)
+        public void SetNewValues(string? newValues)
         {
             NewValues = newValues;
         }
 
-        public void SetAffectedColumns(string columns) 
+        public void SetAffectedColumns(string? columns)
         {
             AffectedColumns = columns;
+        }
+
+        public void SetPrimaryKey(string primaryKey)
+        {
+            PrimaryKey = primaryKey;
         }
     }
 }

@@ -35,7 +35,7 @@ namespace Persistence.Contracts
 
                 var stopwatch = Stopwatch.StartNew();
                 var status = "Success";
-                string errorMessage = null;
+                string? errorMessage = null;
 
                 try
                 {
@@ -61,7 +61,7 @@ namespace Persistence.Contracts
 
                     foreach (System.Data.DataRow row in tables.Rows)
                     {
-                        if (row["TABLE_NAME"].ToString().Equals("DbVersionHistory", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(row["TABLE_NAME"]?.ToString(), "DbVersionHistory", StringComparison.OrdinalIgnoreCase))
                         {
                             tableExists = true;
                             break;
@@ -76,7 +76,7 @@ namespace Persistence.Contracts
                         _context.DbVersionHistory.Add(DbVersionHistory.Create(
                         
                             migration,
-                            DateTime.Now,
+                            DateTime.UtcNow,
                             "System",
                             "1.0.0",
                             Environment.MachineName,

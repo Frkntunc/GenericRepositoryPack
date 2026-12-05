@@ -3,7 +3,10 @@ using Shared.Constants;
 using Shared.Contracts;
 using Shared.Helpers;
 using StackExchange.Redis;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using WebAPI.Helper;
 
 namespace WebAPI.Middleware
 {
@@ -22,7 +25,7 @@ namespace WebAPI.Middleware
             if existing then
                 return existing
             end
-            local value = cjson.encode({status='processing', response=cjson.null, statusCode=0})
+            local value = cjson.encode({status='processing', response=cjson.null, statusCode=0, fingerprint=ARGV[2]})
             redis.call('SET', KEYS[1], value, 'EX', tonumber(ARGV[1]))
             return nil";
 
@@ -32,9 +35,11 @@ namespace WebAPI.Middleware
             if not existing then
                 return 0
             end
-            local value = cjson.encode({status=ARGV[1], response=ARGV[2], statusCode=tonumber(ARGV[3])})
+            local value = cjson.encode({status=ARGV[1], response=ARGV[2], statusCode=tonumber(ARGV[3]), fingerprint=ARGV[5]})
             redis.call('SET', KEYS[1], value, 'EX', tonumber(ARGV[4]))
             return 1";
+
+        public const int MaxKeyLength = 200;
 
         public IdempotencyMiddleware(
             RequestDelegate next,
@@ -59,14 +64,18 @@ namespace WebAPI.Middleware
                 return;
             }
 
-            if (!context.Request.Headers.TryGetValue("Idempotency-Key", out var key) ||
-                string.IsNullOrWhiteSpace(key))
+            var key = context.Request.Headers["Idempotency-Key"].ToString();
+
+            if (string.IsNullOrWhiteSpace(key) || key.Length > MaxKeyLength)
             {
                 await WriteErrorResponse(context, StatusCodes.Status400BadRequest, ResponseCodes.IdempotencyKeyMissing);
                 return;
             }
 
-            var cacheKey = $"idempotency:{key}";
+            // Anahtar kullanıcıya (yoksa IP'ye) ve endpoint'e göre kapsamlanır: farklı kullanıcılar aynı
+            // anahtarı gönderse bile birbirlerinin cache'lenmiş cevabını göremez.
+            var cacheKey = BuildCacheKey(context, key);
+            var fingerprint = await ComputeRequestFingerprintAsync(context.Request, context.RequestAborted);
             var db = _redis.GetDatabase();
             var ttlSeconds = attr.ExpirationSeconds;
 
@@ -74,12 +83,20 @@ namespace WebAPI.Middleware
             var result = await db.ScriptEvaluateAsync(
                 AcquireLockScript,
                 new RedisKey[] { cacheKey },
-                new RedisValue[] { ttlSeconds });
+                new RedisValue[] { ttlSeconds, fingerprint });
 
             if (!result.IsNull)
             {
                 // Key zaten var — mevcut durumu kontrol et
-                var existing = JsonSerializer.Deserialize<IdempotencyRecord>(result.ToString()!);
+                var existing = JsonSerializer.Deserialize<IdempotencyRecord>(result.ToString()!, JsonOptions);
+
+                if (existing is not null && !string.Equals(existing.Fingerprint, fingerprint, StringComparison.Ordinal))
+                {
+                    // Aynı anahtar farklı bir istek gövdesiyle tekrar kullanıldı.
+                    _logger.LogWarning("Idempotency key {Key} reused with a different request payload", key);
+                    await WriteErrorResponse(context, StatusCodes.Status422UnprocessableEntity, ResponseCodes.IdempotencyKeyMismatch);
+                    return;
+                }
 
                 if (existing?.Status == "processing")
                 {
@@ -108,7 +125,7 @@ namespace WebAPI.Middleware
                 var retryResult = await db.ScriptEvaluateAsync(
                     AcquireLockScript,
                     new RedisKey[] { cacheKey },
-                    new RedisValue[] { ttlSeconds });
+                    new RedisValue[] { ttlSeconds, fingerprint });
 
                 if (!retryResult.IsNull)
                 {
@@ -138,7 +155,7 @@ namespace WebAPI.Middleware
                 await db.ScriptEvaluateAsync(
                     UpdateStatusScript,
                     new RedisKey[] { cacheKey },
-                    new RedisValue[] { status, responseText, statusCode, ttlSeconds });
+                    new RedisValue[] { status, responseText, statusCode, ttlSeconds, fingerprint });
 
                 if (!isSuccess)
                 {
@@ -160,11 +177,45 @@ namespace WebAPI.Middleware
                 await db.ScriptEvaluateAsync(
                     UpdateStatusScript,
                     new RedisKey[] { cacheKey },
-                    new RedisValue[] { "failed", "", 500, ttlSeconds });
+                    new RedisValue[] { "failed", "", 500, ttlSeconds, fingerprint });
 
                 context.Response.Body = originalBody;
                 throw; // Exception'ı yukarı fırlat (global error handler yakalasın)
             }
+        }
+
+        private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+        /// <summary>
+        /// Redis anahtarı: idempotency:{user:id | ip:adres}:{METHOD}:{path}:{sha256(anahtar)}
+        /// </summary>
+        public static string BuildCacheKey(HttpContext context, string idempotencyKey)
+        {
+            var scope = ClientIdentity.GetClientKey(context);
+            var path = context.Request.Path.Value?.ToLowerInvariant() ?? "";
+            var keyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(idempotencyKey)));
+
+            return $"idempotency:{scope}:{context.Request.Method.ToUpperInvariant()}:{path}:{keyHash}";
+        }
+
+        /// <summary>
+        /// İstek gövdesinin SHA-256 özeti. Gövde okunduktan sonra sonraki middleware'ler için başa sarılır.
+        /// </summary>
+        public static async Task<string> ComputeRequestFingerprintAsync(HttpRequest request, CancellationToken cancellationToken)
+        {
+            request.EnableBuffering();
+            request.Body.Position = 0;
+
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[8192];
+            int read;
+            while ((read = await request.Body.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                sha.AppendData(buffer, 0, read);
+            }
+
+            request.Body.Position = 0;
+            return Convert.ToHexString(sha.GetHashAndReset());
         }
 
         private static async Task WriteErrorResponse(HttpContext context, int statusCode, string responseCode)
@@ -187,6 +238,7 @@ namespace WebAPI.Middleware
         public string Status { get; set; } = "";
         public string? Response { get; set; }
         public int StatusCode { get; set; }
+        public string? Fingerprint { get; set; }
     }
 
     [AttributeUsage(AttributeTargets.Method)]

@@ -1,11 +1,6 @@
-﻿using Domain.Entities;
+using Domain.Entities;
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Reflection.Emit;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Persistence.Contracts
 {
@@ -28,6 +23,13 @@ namespace Persistence.Contracts
             base.OnModelCreating(modelBuilder);
 
             modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+
+            // MassTransit transactional outbox tabloları. Publish edilen mesajlar iş verisiyle aynı
+            // SaveChanges/transaction içinde OutboxMessage'a yazılır, ardından arka plan servisi broker'a iletir.
+            // Böylece "DB commit oldu ama mesaj kayboldu" ya da "mesaj gitti ama DB rollback oldu" durumları oluşmaz.
+            modelBuilder.AddInboxStateEntity();
+            modelBuilder.AddOutboxMessageEntity();
+            modelBuilder.AddOutboxStateEntity();
         }
     }
 }

@@ -9,7 +9,7 @@ namespace Shared.Events
     public record CacheInvalidatedEvent
     {
         public string CacheKey { get; set; }
-        public DateTime PublishedOn { get; set; } = DateTime.Now;
+        public DateTime PublishedOn { get; set; } = DateTime.UtcNow;
 
         public CacheInvalidatedEvent(string cacheKey)
         {

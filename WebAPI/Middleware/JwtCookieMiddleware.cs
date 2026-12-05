@@ -32,8 +32,9 @@ namespace WebAPI.Middleware
                 }
                 else
                 {
+                    // Süresi dolmuş/geçersiz access token cookie'si temizlenir. Refresh token cookie'si
+                    // korunur; aksi halde istemci /refresh-token ile oturumu yenileyemez.
                     context.Response.Cookies.Delete(_cookieTokenOptions.AccessTokenCookieName);
-                    context.Response.Cookies.Delete(_cookieTokenOptions.RefreshTokenCookieName);
                 }
             }
 

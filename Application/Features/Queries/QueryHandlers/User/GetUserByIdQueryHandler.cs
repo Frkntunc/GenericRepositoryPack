@@ -27,7 +27,7 @@ namespace ApplicationService.Features.Queries.QueryHandlers.User
 
             if (user == null)
             {
-                return ServiceResponse<UserDto>.Fail(ResponseCodes.UserNotFound, "User not found");
+                return ServiceResponse<UserDto>.Fail(ResponseCodes.UserNotFound);
             }
 
             var userDto = new UserDto
@@ -37,7 +37,7 @@ namespace ApplicationService.Features.Queries.QueryHandlers.User
                 Name = user.FirstName + " " + user.LastName
             };
 
-            return ServiceResponse<UserDto>.Success(userDto, ResponseCodes.Success.ToString());
+            return ServiceResponse<UserDto>.Success(userDto, ResponseCodes.Success);
         }
     }
 }
